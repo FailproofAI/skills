@@ -1,0 +1,163 @@
+name: Sync skills from failproofai
+
+# Pulls the two skills authored in FailproofAI/failproofai into their mirror folders here:
+#
+#   failproofai:fp-cloud-cli/skill/   ──▶   skills/fp-cloud-cli/
+#   failproofai:sdk/python/skill/     ──▶   skills/failproofai-sdk/
+#
+# and proposes the result as ONE pull request on ONE branch (`sync/failproofai`), refreshed
+# on every run until it is merged.
+#
+# Why this repo pulls rather than failproofai pushing: both repos are public, so the clone
+# below needs no credential, and the PR is opened with this repo's own GITHUB_TOKEN. The
+# push workflows that used to live in failproofai (sync-fp-cloud-cli-skill.yml,
+# sync-failproofai-sdk-skill.yml) needed a PAT that could write here, stored over there,
+# readable by any workflow on any branch of that repo. That PAT was never created, so they
+# failed on every run from August and these folders fell two months behind. They were
+# deleted in FailproofAI/failproofai#1068.
+#
+# Things that will bite:
+#   • It runs on a schedule, not on failproofai's pushes: reacting to those would need a
+#     credential that writes here, which is what this replaces. A skill change lands here
+#     within a day; run it by hand from the Actions tab for sooner.
+#   • GitHub DISABLES a scheduled workflow in a public repo after 60 days with no activity
+#     in it, and says so only in the Actions tab. A quiet stretch with nothing to sync can
+#     stop it. Re-enable it there.
+#   • It never force-pushes. The org's `block-force-push-all-branches` ruleset refuses that
+#     for this token. A refresh is a new commit on the PR branch whose parents are the
+#     previous head and current main, and whose tree is main plus the mirrored folders, so
+#     the PR stays current with main and never conflicts. A branch left by a merged or
+#     closed PR is deleted and recreated, since that would be a non-fast-forward.
+#   • A PR opened by GITHUB_TOKEN starts no workflow runs. Nothing here runs on PRs, so the
+#     validator runs in this job instead, before anything is pushed.
+#   • Opening the PR needs "Allow GitHub Actions to create and approve pull requests"
+#     (Settings > Actions > General), which is on.
+#
+# Don't hand-edit the mirrored folders or push to `sync/failproofai`: each run overwrites the
+# folders from upstream. Edit the source in failproofai instead.
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-from-failproofai
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: FailproofAI/failproofai
+  BRANCH: sync/failproofai
+  REVIEWERS: NiveditJain,SiddarthAA
+
+jobs:
+  sync:
+    name: Mirror and open/refresh the PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # push sync/failproofai, delete it once stale
+      pull-requests: write   # open, refresh and close the one sync PR
+    steps:
+      # The token is not left in .git/config: the steps before the push run with no
+      # credential at all, and the push step passes it in-process.
+      - name: Check out this repo's main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Clone failproofai main (public, no credential)
+        run: |
+          git clone --quiet --depth=1 --filter=blob:none --sparse \
+            "https://github.com/${UPSTREAM}.git" "$RUNNER_TEMP/upstream"
+          git -C "$RUNNER_TEMP/upstream" sparse-checkout set fp-cloud-cli/skill sdk/python/skill
+          echo "UPSTREAM_SHA=$(git -C "$RUNNER_TEMP/upstream" rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # Each line: <source folder in failproofai> <mirror folder here>. A source that is
+      # missing fails the run rather than deleting its mirror.
+      - name: Mirror the skill folders
+        run: |
+          while read -r src dest; do
+            if [ ! -f "$RUNNER_TEMP/upstream/$src/SKILL.md" ]; then
+              echo "::error::$UPSTREAM has no $src/SKILL.md at ${UPSTREAM_SHA::7}; did the skill move?"
+              exit 1
+            fi
+            mkdir -p "$dest"
+            rsync -a --delete --exclude '.git' "$RUNNER_TEMP/upstream/$src/" "$dest/"
+          done <<'MAP'
+          fp-cloud-cli/skill skills/fp-cloud-cli
+          sdk/python/skill skills/failproofai-sdk
+          MAP
+
+      - name: Validate every skill
+        run: python3 -I scripts/validate-skills.py
+
+      - name: Commit, push and open/refresh the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          push() { git -c "http.extraheader=AUTHORIZATION: basic ${AUTH}" push --quiet origin "$@"; }
+
+          MAIN="$(git rev-parse HEAD)"
+          git add -A -- skills/fp-cloud-cli skills/failproofai-sdk
+          TREE="$(git write-tree)"
+          PR="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open \
+                  --json number --jq '.[0].number // empty')"
+
+          if [ "$TREE" = "$(git rev-parse "HEAD^{tree}")" ]; then
+            echo "Mirrors already match ${UPSTREAM}@${UPSTREAM_SHA::7}."
+            if [ -n "$PR" ]; then
+              gh pr close "$PR" --repo "$GITHUB_REPOSITORY" --delete-branch \
+                --comment "Closing: main already matches ${UPSTREAM}@${UPSTREAM_SHA::7}."
+            fi
+            exit 0
+          fi
+
+          MSG="Sync skills from failproofai@${UPSTREAM_SHA::7}
+
+          Mirrors fp-cloud-cli/skill/ and sdk/python/skill/ from
+          https://github.com/${UPSTREAM}/commit/${UPSTREAM_SHA}"
+
+          TITLE="Sync skills from failproofai@${UPSTREAM_SHA::7}"
+          BODY="Automated mirror from [\`${UPSTREAM}\`](https://github.com/${UPSTREAM}) @ [\`${UPSTREAM_SHA::7}\`](https://github.com/${UPSTREAM}/commit/${UPSTREAM_SHA}):
+
+          | Source in failproofai | Mirror here |
+          |---|---|
+          | \`fp-cloud-cli/skill/\` | \`skills/fp-cloud-cli/\` |
+          | \`sdk/python/skill/\` | \`skills/failproofai-sdk/\` |
+
+          \`scripts/validate-skills.py\` passed. To change a skill, edit it in failproofai; the next run of **Sync skills from failproofai** refreshes this PR. Don't push to this branch."
+
+          if [ -n "$PR" ]; then
+            git fetch --quiet origin "$BRANCH"
+            PREV="$(git rev-parse FETCH_HEAD)"
+            if [ "$TREE" = "$(git rev-parse "$PREV^{tree}")" ] && git merge-base --is-ancestor "$MAIN" "$PREV"; then
+              echo "PR #$PR already proposes ${UPSTREAM}@${UPSTREAM_SHA::7}."
+              exit 0
+            fi
+            PARENTS=(-p "$PREV")
+            git merge-base --is-ancestor "$MAIN" "$PREV" || PARENTS+=(-p "$MAIN")
+            COMMIT="$(git commit-tree "$TREE" "${PARENTS[@]}" -m "$MSG")"
+            push "$COMMIT:refs/heads/$BRANCH"
+            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
+            echo "Refreshed PR #$PR."
+            exit 0
+          fi
+
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            push --delete "$BRANCH"
+          fi
+          COMMIT="$(git commit-tree "$TREE" -p "$MAIN" -m "$MSG")"
+          push "$COMMIT:refs/heads/$BRANCH"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+            --title "$TITLE" --body "$BODY"
+          gh pr edit "$BRANCH" --repo "$GITHUB_REPOSITORY" --add-reviewer "$REVIEWERS" \
+            || echo "::warning::could not request reviewers $REVIEWERS"

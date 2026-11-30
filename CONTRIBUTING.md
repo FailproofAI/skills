@@ -65,15 +65,20 @@ Three skills are **mirrored from another repo** and must not be edited here —
 edits would be overwritten on the next sync. Their source of truth is listed in
 the README "Skills" table.
 
-Each one is a straight one-folder overwrite, published by a manual workflow in
-the upstream repo. **Two upstreams, not one** — the CLI and Python SDK moved to
-`FailproofAI/failproofai` with the product rename; the evaluator did not:
+Each one is a straight one-folder overwrite. **Two upstreams, not one** — the CLI
+and Python SDK moved to `FailproofAI/failproofai` with the product rename; the
+evaluator did not:
 
 ```
-failproofai:fp-cloud-cli/skill/  ──▶  skills/fp-cloud-cli/        (workflow: Sync fp-cloud-cli skill)
-failproofai:sdk/python/skill/    ──▶  skills/failproofai-sdk/     (workflow: Sync failproofai-sdk skill)
-agenteye:evaluator-sdk/skill/    ──▶  skills/agenteye-evaluator/  (workflow: Sync agenteye-evaluator skill)
+failproofai:fp-cloud-cli/skill/  ──▶  skills/fp-cloud-cli/        (this repo: Sync skills from failproofai)
+failproofai:sdk/python/skill/    ──▶  skills/failproofai-sdk/     (this repo: Sync skills from failproofai)
+agenteye:evaluator-sdk/skill/    ──▶  skills/agenteye-evaluator/  (agenteye: Sync agenteye-evaluator skill)
 ```
+
+The two failproofai skills are **pulled**: `.github/workflows/sync-from-failproofai.yml`
+here clones that public repo once a day, overwrites both folders, runs
+`scripts/validate-skills.py`, and opens or refreshes one PR on `sync/failproofai`.
+To sync sooner, run it from this repo's Actions tab. Both skills land in that one PR.
 
 `FailproofAI/agenteye` is private; you need push access to the upstream repo to
 re-run any of these workflows.
@@ -82,12 +87,13 @@ re-run any of these workflows.
 distribution (`agenteye-evaluator`) and the module (`agenteye_evaluator`) are
 still called upstream — renaming it here breaks the sync.
 
-To change one, edit the source folder upstream and re-run its workflow from that
-repo's `main`. Each workflow rebuilds its own `sync/<skill>` branch off the
-latest `main` here and **force-pushes** it, refreshing one long-lived PR. So on
-top of not hand-editing the mirrored folder: don't add your own commits to a
-`sync/*` branch either — the next run discards them without warning. Changes
-outside the mirrored folder (a README row, this file) go in a normal PR.
+To change one, edit the source folder upstream. For the failproofai skills, the
+next run here picks it up. For the agenteye one, re-run its workflow from that
+repo's `main`. Either way the sync refreshes one long-lived PR on a `sync/*`
+branch, and its next run overwrites the mirrored folders from upstream. So on top
+of not hand-editing the mirrored folder: don't add your own commits to a `sync/*`
+branch either. Changes outside the mirrored folders (a README row, this file) go
+in a normal PR.
 
 Everything else under `skills/` — `failproofai`, `failproofai-policy-author`,
 `failproofai-policy-publish` — is maintained here and
