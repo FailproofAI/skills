@@ -80,17 +80,19 @@ release, and never merge text that teaches a command or flag the released CLIs d
 
 ### The two workflow-synced skills: never edit them here
 
-`fp-cloud-cli` and `failproofai-sdk` are overwritten by workflows in `FailproofAI/failproofai`
-(`sync-fp-cloud-cli-skill.yml`, `sync-failproofai-sdk-skill.yml`). Each runs on a push to that
-repo's `main` that touches the source folder (or by manual dispatch there), replaces the whole
-folder here on a `sync/<skill>` branch, **force-pushes** that branch, and opens or refreshes
-one PR. Consequences:
+`fp-cloud-cli` and `failproofai-sdk` are pulled by this repo's
+`.github/workflows/sync-from-failproofai.yml` ("Sync skills from failproofai"). It runs once a
+day (or by manual dispatch from this repo's Actions tab), clones `FailproofAI/failproofai`'s
+`main` (public, no credential), replaces both folders, runs `scripts/validate-skills.py`, and
+opens or refreshes one PR on `sync/failproofai` carrying both. Consequences:
 
 - An edit made directly to `skills/fp-cloud-cli/` or `skills/failproofai-sdk/` is reverted by
   the next run. Fix the source in `FailproofAI/failproofai` instead, and let the workflow
   carry it.
-- Don't add commits to a `sync/*` branch; the next run discards them without warning.
-- Changes outside the synced folder (a README row, this file) go in a normal PR.
+- Don't add commits to `sync/failproofai`; each run rebuilds the folders from upstream.
+- Changes outside the synced folders (a README row, this file) go in a normal PR.
+- A source change lands here within a day, not on push. GitHub disables a scheduled workflow
+  after 60 days with no activity in the repo; re-enable it from the Actions tab.
 
 ### The four hand-copied skills
 
