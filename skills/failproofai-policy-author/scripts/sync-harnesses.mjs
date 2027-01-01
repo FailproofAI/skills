@@ -451,7 +451,7 @@ for (const cli of CLIS) {
       const c = cap.events[e];
       const verdict = c ? (c.cap === "block" ? "**block**" : "observe") : "?";
       const native = inst[e] === e ? "—" : `\`${inst[e]}\``;
-      const note = (c?.note ?? "not traced — unverified").replace(/\|/g, "\\|");
+      const note = (c?.note ?? "not traced — unverified").replace(/[\\|]/g, "\\$&");
       p(`| \`${e}\` | ${native} | ${verdict} | ${note} |`);
     }
     p();
